@@ -673,6 +673,29 @@ async def test_turn_off_climate_min_temp_4_defense_in_depth_fires():
 
 
 @pytest.mark.asyncio
+async def test_idle_ac_off_skips_setpoint_park_trv_keeps_it():
+    """An AC idled to off gets only set_hvac_mode(off); a TRV still gets min_temp first."""
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "heat"
+    state.attributes = {"hvac_modes": ["off", "heat", "cool"], "min_temp": 10, "temperature": 22.0}
+    hass.states.get = MagicMock(return_value=state)
+    targets = TargetTemps(heat=20.0, cool=None)
+
+    ac = [{"entity_id": "climate.ac", "type": "ac", "role": "auto", "idle_action": "off"}]
+    await async_idle_device(hass, "climate.ac", ac, targets=targets)
+    services = [c.args[1] for c in hass.services.async_call.call_args_list]
+    assert services == ["set_hvac_mode"]
+
+    hass.services.async_call.reset_mock()
+    state.attributes = {"hvac_modes": ["off", "heat"], "min_temp": 5, "temperature": 22.0}
+    trv = [{"entity_id": "climate.trv", "type": "trv", "role": "auto", "idle_action": "off"}]
+    await async_idle_device(hass, "climate.trv", trv, targets=targets)
+    services = [c.args[1] for c in hass.services.async_call.call_args_list]
+    assert services == ["set_temperature", "set_hvac_mode"]
+
+
+@pytest.mark.asyncio
 async def test_turn_off_climate_heat_only_zero_min_temp_no_call():
     """Heat-only device (no 'off') with min_temp=0: no service call, fallback guard prevents invalid setpoint."""
     hass = build_hass()

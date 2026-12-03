@@ -563,12 +563,16 @@ async def async_turn_off_climate(
     *,
     area_id: str = "unknown",
     fallback_setpoint: float | None = None,
+    park_setpoint: bool = True,
 ) -> None:
     """Turn off a climate entity, falling back to min_temp for heat-only devices.
 
     Some TRVs (e.g. Shelly) only support hvac_modes: ["heat"] with no "off".
     For these devices, setting the temperature to min_temp effectively closes
     the valve.  For cooling-only devices without "off", max_temp is used.
+
+    ``park_setpoint=False`` skips lowering the setpoint before a supported "off"
+    (ACs: the off is honoured, and on cloud-limited units every extra write costs quota).
     """
     state = hass.states.get(entity_id)
     hvac_modes: list[str] = (state.attributes.get("hvac_modes") or []) if state else []
@@ -618,7 +622,7 @@ async def async_turn_off_climate(
         on_cooling_side = state is not None and (
             state.state in _COOLING_SIDE_STATES or (state.state in _COOLING_CAPABLE_STATES and "cool" in hvac_modes)
         )
-        if state and effective_setpoint is not None and not on_cooling_side:
+        if park_setpoint and state and effective_setpoint is not None and not on_cooling_side:
             await _send_idle_setpoint(hass, entity_id, state, effective_setpoint, area_id=area_id)
 
         if await _send_off(hass, entity_id, area_id=area_id):
@@ -759,6 +763,7 @@ async def async_idle_device(
     commands (#183), and lowering to min_temp already stops all heat output.
     """
     idle_action, idle_fan_mode = get_idle_action(devices, entity_id)
+    park = entity_id not in get_ac_eids(devices)
     if force_off and idle_action != IDLE_ACTION_LOW:
         idle_action = IDLE_ACTION_OFF
 
@@ -799,7 +804,9 @@ async def async_idle_device(
                 entity_id,
                 current_hvac,
             )
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park
+            )
             return False
 
         if current_hvac not in ("heat", "cool") or targets is None:
@@ -810,7 +817,9 @@ async def async_idle_device(
                 current_hvac,
                 targets,
             )
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park
+            )
             return False
 
         # Direct devices keep their sensor offset (#369), but only where the active
@@ -821,7 +830,9 @@ async def async_idle_device(
         elif current_hvac == "cool" and targets.cool is not None:
             setback_temp = targets.cool + sensor_offset + head_offset + DEFAULT_IDLE_SETBACK_OFFSET
         else:
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park
+            )
             return False
 
         # Convert to HA units FIRST, then clamp to device min/max
@@ -883,7 +894,9 @@ async def async_idle_device(
 
     # --- OFF branch ---  (fan_only too while the compressor group heats, #533)
     if idle_action != IDLE_ACTION_FAN_ONLY or "fan_only" in release_setback:
-        await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+        await async_turn_off_climate(
+            hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park
+        )
         return False
 
     state = hass.states.get(entity_id)
@@ -895,7 +908,9 @@ async def async_idle_device(
             area_id,
             entity_id,
         )
-        await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+        await async_turn_off_climate(
+            hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park
+        )
         return False
 
     # A fan mode the device does not have is left alone, like an empty idle_fan_mode:
